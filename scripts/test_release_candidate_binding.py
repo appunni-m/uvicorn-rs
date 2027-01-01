@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Exercise the actual candidate bundle binding step with typed receipt IDs."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def binding_program() -> str:
+    workflow = (ROOT / ".github/workflows/candidate.yml").read_text(encoding="utf-8")
+    step = workflow.split("      - name: Bind the assembled bundle to the successful CI run\n", 1)[1]
+    step = step.split("\n      - ", 1)[0]
+    program = step.split("          python - <<'PY'\n", 1)[1].split("\n          PY", 1)[0]
+    return textwrap.dedent(program)
+
+
+class CandidateBindingTests(unittest.TestCase):
+    def run_binding(self, run_id: int, attempt: int, artifact_id: int, coverage_source: str):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "target/release-candidate"
+            coverage = root / "evidence/coverage"
+            coverage.mkdir(parents=True)
+            (root / "performance-acceptance.json").write_text(json.dumps({
+                "status": "verified", "workflow_run_id": run_id,
+                "workflow_run_attempt": attempt, "artifact_id": artifact_id,
+                "decision": "scope_revised", "review_sha256": "a" * 64,
+                "artifact_tree_sha256": "b" * 64,
+            }))
+            (coverage / "coverage-evidence.json").write_text(json.dumps({
+                "schema": "uvicorn-rs-coverage-evidence@5", "status": "passed",
+                "source_commit": coverage_source,
+                "ci_run": {"id": 123, "attempt": 2, "branch": "main", "event": "push"},
+                "raw_inventory_sha256": "c" * 64, "artifact": {}, "report": {},
+                "coverage": {metric: {"covered": 10, "total": 10} for metric in ("regions", "lines")},
+                "matrix": {},
+            }))
+            env = dict(os.environ, RELEASE_COMMIT="d" * 40, RELEASE_VERSION="0.3.7",
+                       RELEASE_TAG_OBJECT="e" * 40, RELEASE_CI_RUN="123", RELEASE_CI_ATTEMPT="2",
+                       PERFORMANCE_RUN_ID="456", PERFORMANCE_RUN_ATTEMPT="3",
+                       PERFORMANCE_ARTIFACT_ID="789", GITHUB_REF_NAME="v0.3.7")
+            result = subprocess.run([sys.executable, "-c", binding_program()], cwd=directory,
+                                    env=env, capture_output=True, text=True, check=False)
+            record = json.loads((root / "candidate.json").read_text()) if result.returncode == 0 else None
+            return result, record
+
+    def test_matching_numeric_ids_are_bound(self):
+        result, record = self.run_binding(456, 3, 789, "d" * 40)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(record["performance"]["workflow_run_id"], 456)
+        self.assertEqual(record["performance"]["artifact_id"], 789)
+
+    def test_mismatched_ids_and_source_are_rejected(self):
+        for values in ((457, 3, 789, "d" * 40), (456, 4, 789, "d" * 40),
+                       (456, 3, 790, "d" * 40), (456, 3, 789, "f" * 40)):
+            with self.subTest(values=values):
+                result, _ = self.run_binding(*values)
+                self.assertNotEqual(result.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

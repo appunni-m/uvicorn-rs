@@ -25,6 +25,17 @@ Use these state labels precisely:
 <a id="current-release-gates-2026-11-10"></a>
 <a id="current-release-gates-2026-11-11"></a>
 
+## Release 0.3.7 preparation
+
+The immutable [0.3.6 candidate](https://github.com/appunni-m/uvicorn-rs/actions/runs/53066634822)
+passed coverage, package and performance verification, then failed the final
+bundle binding because its benchmark run ID was compared as a string against
+an integer. No packages were published. Version 0.3.7 fixes the comparison and
+adds a focused regression check. The new exact-main commit must pass CI,
+coverage, benchmark and candidate qualification before `release.yml` publishes
+through Trusted Publishing. The older status records below describe their
+stated commits.
+
 ## Current release status (2026-11-11)
 
 The release target is `0.3.6`; there is no `v0.3.6` tag or published package.

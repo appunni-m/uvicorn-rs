@@ -371,7 +371,7 @@ jobs:
           coverage_evidence_path = root / "evidence/coverage/coverage-evidence.json"
           coverage_evidence = json.loads(coverage_evidence_path.read_text())
           if (performance.get("status") != "verified"
-                  or performance.get("workflow_run_id") != os.environ["PERFORMANCE_RUN_ID"]
+                  or performance.get("workflow_run_id") != int(os.environ["PERFORMANCE_RUN_ID"])
                   or performance.get("workflow_run_attempt") != int(os.environ["PERFORMANCE_RUN_ATTEMPT"])
                   or performance.get("artifact_id") != int(os.environ["PERFORMANCE_ARTIFACT_ID"])):
               raise SystemExit("performance receipt differs from the selected exact-run artifact")
