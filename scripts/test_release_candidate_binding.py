@@ -22,6 +22,13 @@ def binding_program() -> str:
     return textwrap.dedent(program)
 
 
+def publication_recheck_program() -> str:
+    workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    step = workflow.split("          rm -rf target/publication-recheck\n", 1)[1]
+    step = step.split("      - name: Check immutable registry versions", 1)[0]
+    return "rm -rf target/publication-recheck\n" + textwrap.dedent(step)
+
+
 class CandidateBindingTests(unittest.TestCase):
     def run_binding(self, run_id: int, attempt: int, artifact_id: int, coverage_source: str):
         with tempfile.TemporaryDirectory() as directory:
@@ -63,6 +70,32 @@ class CandidateBindingTests(unittest.TestCase):
             with self.subTest(values=values):
                 result, _ = self.run_binding(*values)
                 self.assertNotEqual(result.returncode, 0)
+
+    def test_publication_reproduces_and_compares_all_candidate_receipts(self):
+        # Run the actual workflow shell fragment with a deterministic verifier
+        # stand-in. The verifier itself runs against real artifacts in CI.
+        verifier = """
+python() {
+  test "$(find target/publication-recheck/packages -maxdepth 1 -type f | wc -l | tr -d ' ')" = 1
+  for receipt in SHA256SUMS candidate.txt candidate-verification.json; do
+    printf '%s' "$receipt" > "target/publication-recheck/packages/$receipt"
+  done
+}
+"""
+        for corrupted in (None, "SHA256SUMS", "candidate.txt", "candidate-verification.json"):
+            with self.subTest(corrupted=corrupted), tempfile.TemporaryDirectory() as directory:
+                packages = Path(directory) / "target/release-candidate/packages"
+                packages.mkdir(parents=True)
+                (packages / "package.crate").write_bytes(b"package")
+                (packages.parent / "evidence").mkdir()
+                for receipt in ("SHA256SUMS", "candidate.txt", "candidate-verification.json"):
+                    (packages / receipt).write_text("corrupt" if receipt == corrupted else receipt)
+                result = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", verifier + publication_recheck_program()],
+                    cwd=directory, env=dict(os.environ, RELEASE_VERSION="0.3.7", RELEASE_COMMIT="a" * 40),
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode == 0, corrupted is None, result.stderr)
 
 
 if __name__ == "__main__":
