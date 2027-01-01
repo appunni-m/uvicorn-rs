@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+from copy import deepcopy
 import errno
 import hashlib
 import http.client
@@ -15022,6 +15023,19 @@ def execute_cli_profile(
         for case in cases:
             operation = operations[case["operation"]]
             try:
+                if case["case_id"] in {
+                    "cli.explicit-ssl-options-over-invalid-environment",
+                    "cli.console-h11-and-tls-settings-start-server",
+                }:
+                    # These cases test TLS options. The candidate also binds
+                    # QUIC on the TCP port, so select a port available to both
+                    # transports. Windows may exclude UDP ports selected by TCP.
+                    case = deepcopy(case)
+                    arguments = case["process"]["arguments"]
+                    port_index = arguments.index("--port") + 1
+                    if arguments[port_index] != "0":
+                        raise ParityError("TLS CLI case must use an ephemeral port")
+                    arguments[port_index] = str(free_port(tcp_and_udp=True))
                 oracle = run_cli_process(
                     case,
                     "uvicorn",
@@ -15034,6 +15048,32 @@ def execute_cli_profile(
                     temporary_directory / "cwd",
                     coverage_profile_dir,
                 )
+                if (
+                    case["case_id"] == "cli.explicit-ssl-options-over-invalid-environment"
+                    and oracle["exit_code"] != target["exit_code"]
+                ):
+                    # The input deliberately suppresses startup errors at
+                    # critical level. Retain a separate diagnostic replay
+                    # without changing the original parity observations.
+                    diagnostic = deepcopy(case)
+                    arguments = diagnostic["process"]["arguments"]
+                    arguments[arguments.index("--log-level") + 1] = "error"
+                    try:
+                        replay = run_cli_process(
+                            diagnostic, "uvicorn-rs",
+                            temporary_directory / "cwd", coverage_profile_dir,
+                        )
+                        stderr = base64.b64decode(replay["stderr_base64"]).decode(
+                            "utf-8", errors="replace"
+                        )
+                        print(
+                            f"TLS CLI diagnostic replay: exit={replay['exit_code']} "
+                            f"stderr={stderr[-3000:]!r}",
+                            file=sys.stderr, flush=True,
+                        )
+                    except (OSError, subprocess.SubprocessError) as error:
+                        print(f"TLS CLI diagnostic replay failed: {error}",
+                              file=sys.stderr, flush=True)
                 fields = operation.get("compare", operation["observe"])
                 oracle_comparison = normalize_operation_comparison_observation(
                     {field: oracle[field] for field in fields}, operation
