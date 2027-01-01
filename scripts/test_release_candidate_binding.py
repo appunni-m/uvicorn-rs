@@ -29,6 +29,12 @@ def publication_recheck_program() -> str:
     return "rm -rf target/publication-recheck\n" + textwrap.dedent(step)
 
 
+def publisher_dispatch_program() -> str:
+    workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    job = workflow.split("  dispatch-publisher:\n", 1)[1].split("\n  prepare:", 1)[0]
+    return textwrap.dedent(job.split("        run: |\n", 1)[1])
+
+
 class CandidateBindingTests(unittest.TestCase):
     def run_binding(self, run_id: int, attempt: int, artifact_id: int, coverage_source: str):
         with tempfile.TemporaryDirectory() as directory:
@@ -96,6 +102,35 @@ python() {
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(result.returncode == 0, corrupted is None, result.stderr)
+
+    def test_dispatch_requires_exact_release_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            gh = Path(directory) / "gh"
+            gh.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$CAPTURE"\n')
+            gh.chmod(0o755)
+            capture = Path(directory) / "arguments"
+            env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
+                       CAPTURE=str(capture), GITHUB_REPOSITORY="appunni-m/uvicorn-rs",
+                       CANDIDATE_RUN="123", CANDIDATE_ATTEMPT="2",
+                       RELEASE_TAG="v0.3.7", RELEASE_COMMIT="a" * 40)
+            for field, value in ((None, None), ("CANDIDATE_RUN", "0"),
+                                 ("CANDIDATE_ATTEMPT", "bad"), ("RELEASE_TAG", "v1"),
+                                 ("RELEASE_COMMIT", "main")):
+                with self.subTest(field=field):
+                    capture.unlink(missing_ok=True)
+                    current = env if field is None else dict(env, **{field: value})
+                    result = subprocess.run(["bash", "-euo", "pipefail", "-c",
+                                             publisher_dispatch_program()], env=current,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, field is None, result.stderr)
+                    self.assertEqual(capture.exists(), field is None)
+                    if field is None:
+                        arguments = capture.read_text().splitlines()
+                        self.assertEqual(arguments[:3], ["workflow", "run", "release.yml"])
+                        self.assertIn("--ref", arguments)
+                        self.assertIn("main", arguments)
+                        self.assertIn("candidate_run_id=123", arguments)
+                        self.assertIn("release_commit=" + "a" * 40, arguments)
 
 
 if __name__ == "__main__":

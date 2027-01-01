@@ -82,6 +82,12 @@ def project_versions(root: Path = ROOT, expected: str | None = None) -> dict[str
         or "    types: [completed]" not in release_workflow
     ):
         raise ValueError("release.yml must start automatically after Release candidate completes")
+    if any(marker not in release_workflow for marker in (
+        "  workflow_dispatch:", "gh workflow run release.yml", "--ref main",
+        "github.event_name == 'workflow_dispatch'", "inputs.candidate_run_id",
+        'run.get("path") != ".github/workflows/candidate.yml"',
+    )):
+        raise ValueError("release.yml must dispatch the trusted publisher on main and bind the candidate run")
     if any(marker in release_workflow for marker in ("prepare-only", "PUBLISH v", "confirmation:")):
         raise ValueError("release.yml must not retain the retired manual publication selector")
     if (
