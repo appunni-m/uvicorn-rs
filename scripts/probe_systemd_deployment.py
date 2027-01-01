@@ -128,11 +128,13 @@ def main():
         "-n",
         "systemd-run",
         "--quiet",
-        "--no-block",
         f"--unit={unit}",
         f"--uid={getpass.getuser()}",
         f"--working-directory={ROOT}",
         f"--setenv=PYTHONPATH={ROOT}",
+        # Wait for the start job to finish executing the process. With
+        # --no-block, systemctl can observe the initial inactive state while
+        # the start job is still queued.
         "--property=Type=exec",
         "--property=Restart=no",
         "--property=KillSignal=SIGTERM",

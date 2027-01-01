@@ -19,11 +19,12 @@ SIGBREAK_POLICY = "uvicorn-0.54.0-windows-two-worker-sigbreak-tcp-wakeup@1"
 SIGBREAK_STALL_POLICY = "uvicorn-0.54.0-windows-two-worker-sigbreak-stall-candidate-clean@1"
 SIGBREAK_CASE_ID = "python-api.module-cli-two-workers-stop-on-sigterm"
 UVICORN_WORKERS_CASE_ID = "python-api.module-cli-two-workers-from-uvicorn-workers-environment"
+EXPLICIT_WORKERS_CASE_ID = "python-api.module-cli-explicit-workers-overrides-web-concurrency"
 CASE_IDS = {
     "python-api.module-cli-two-workers-serve-request",
     "python-api.module-cli-web-concurrency-two-workers-serve-request",
-    "python-api.module-cli-explicit-workers-overrides-web-concurrency",
     UVICORN_WORKERS_CASE_ID,
+    EXPLICIT_WORKERS_CASE_ID,
     SIGBREAK_CASE_ID,
 }
 
@@ -57,6 +58,24 @@ def _eligible_worker_input(
 
 
 def eligible_input(case: dict[str, Any]) -> bool:
+    if case.get("case_id") == EXPLICIT_WORKERS_CASE_ID:
+        return (
+            case.get("profile") == "python-api"
+            and case.get("operation") == "python.api.run-http"
+            and case.get("verification", "oracle-parity") == "oracle-parity"
+            and case.get("api", {}).get("run_http") == {
+                "method": "GET",
+                "path": "/python-api-explicit-workers-overrides-web-concurrency",
+                "shutdown_signal": "SIGINT",
+                "timeout_seconds": 15,
+                "lifespan": "auto",
+                "invocation": "module-cli",
+                "root_path": "",
+                "post_response_settle_seconds": 0.25,
+                "workers": 2,
+                "environment": {"WEB_CONCURRENCY": "3"},
+            }
+        )
     if case.get("case_id") == UVICORN_WORKERS_CASE_ID:
         return (
             case.get("profile") == "python-api"

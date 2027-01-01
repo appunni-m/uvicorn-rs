@@ -17,6 +17,7 @@ from parity_identity import runtime_source_digest, runtime_source_hashes
 from run_parity import _python_api_server_log_events
 from windows_reference_hang import (
     CASE_IDS,
+    EXPLICIT_WORKERS_CASE_ID,
     POLICY,
     SIGBREAK_POLICY,
     SIGBREAK_STALL_POLICY,
@@ -283,6 +284,16 @@ INFO:     Stopping parent process [200]
         changed = deepcopy(case)
         changed["api"]["run_http"]["environment"]["UVICORN_WORKERS"] = "3"
         self.assertFalse(diagnostic_input(changed), "UVICORN_WORKERS")
+
+    def test_explicit_workers_override_exception_is_exactly_scoped(self):
+        _, cases, _ = evidence.load_contract()
+        case = next(c for c in cases if c["case_id"] == EXPLICIT_WORKERS_CASE_ID)
+        self.assertTrue(diagnostic_input(case))
+        for field, value in (("workers", 3), ("timeout_seconds", 12),
+                             ("environment", {"WEB_CONCURRENCY": "2"})):
+            changed = deepcopy(case)
+            changed["api"]["run_http"][field] = value
+            self.assertFalse(diagnostic_input(changed), field)
 
     def test_uvicorn_workers_environment_hang_uses_the_existing_clean_candidate_policy(self):
         _, cases, _ = evidence.load_contract()
