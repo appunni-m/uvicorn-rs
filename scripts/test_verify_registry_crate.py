@@ -24,7 +24,8 @@ class RegistryCrateTests(unittest.TestCase):
 
             def archive(path, lockfile, source=b"unchanged"):
                 with tarfile.open(path, "w:gz") as output:
-                    for name, data in (("Cargo.lock", lockfile), ("src/lib.rs", source)):
+                    for name, data in (("Cargo.lock", lockfile), (".cargo_vcs_info.json", b"source commit"),
+                                       ("src/lib.rs", source)):
                         entry = tarfile.TarInfo(f"uvicorn-rs-0.3.7/{name}")
                         entry.size = len(data)
                         entry.mode = 0o644

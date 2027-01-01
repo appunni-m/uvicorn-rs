@@ -31,6 +31,9 @@ def verify(candidate: Path, registry: Path, lifecycle: Path) -> None:
     if len(locks) != 1:
         raise ValueError("expected one packaged Cargo.lock")
     lock = locks[0]
+    vcs = lock.removesuffix("Cargo.lock") + ".cargo_vcs_info.json"
+    if vcs not in original or original[vcs] != published[vcs]:
+        raise ValueError("server archive VCS identity differs from the candidate")
     checksum = hashlib.sha256(lifecycle.read_bytes()).hexdigest()
     pattern = rb'(\[\[package\]\]\nname = "asgi-lifespan-protocol-rs"\nversion = "[^"]+"\n)'
     source = (b'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
@@ -61,7 +64,8 @@ def download(name: str, version: str, destination: Path) -> str:
         info = json.load(response)["version"]
     if info.get("yanked") is True or not re.fullmatch(r"[0-9a-f]{64}", info["checksum"]):
         raise ValueError(f"invalid or yanked registry version: {name} {version}")
-    with urlopen(Request(base + "/download", headers=headers), timeout=30) as response:
+    download_headers = {"User-Agent": headers["User-Agent"], "Accept": "application/octet-stream"}
+    with urlopen(Request(base + "/download", headers=download_headers), timeout=30) as response:
         data = response.read()
     if hashlib.sha256(data).hexdigest() != info["checksum"]:
         raise ValueError(f"registry download checksum mismatch: {name} {version}")
