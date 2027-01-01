@@ -1,10 +1,9 @@
 # Run a Python ASGI app
 
-This guide starts the example from a repository checkout. Version 0.3.6 is
-still being qualified: exact-main coverage/parity and the three-system
-benchmark have unresolved failures. There is no 0.3.6 tag or published
-`uvicorn-rs` package. Check the [release status](releases.md) before installing
-a registry version.
+This guide starts the example from a repository checkout. Version 0.3.7 is
+being prepared after the immutable 0.3.6 candidate failed its final workflow
+binding check. Check the [release status](releases.md) before installing a
+registry version.
 
 ## Start the checked-out example
 
@@ -32,12 +31,12 @@ Create an environment that contains your application dependencies and the
 candidate server, but not upstream Uvicorn. Both distributions provide files
 under the `uvicorn` import name, so keep them in separate environments.
 
-After `uvicorn-rs` 0.3.6 is available on PyPI:
+After `uvicorn-rs` 0.3.7 is available on PyPI:
 
 ```sh
 python -m venv .venv-uvicorn-rs
 . .venv-uvicorn-rs/bin/activate
-python -m pip install "fastapi" "uvicorn-rs[standard]==0.3.6"
+python -m pip install "fastapi" "uvicorn-rs[standard]==0.3.7"
 python -m uvicorn myapp.main:app --host 127.0.0.1 --port 8000
 ```
 

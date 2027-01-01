@@ -4,7 +4,20 @@ Notable user-facing changes are listed here. An `Unreleased` entry describes
 work in progress; it does not mean a candidate has passed the release gates or
 that a package has been published.
 
-## 0.3.6 (Unreleased)
+## 0.3.7 (Unreleased)
+
+The immutable `v0.3.6` candidate passed coverage, package and performance
+verification but failed the final bundle binding because the workflow
+compared an integer benchmark run ID with an environment string. The
+fix-forward compares matching types and adds a focused regression check.
+No 0.3.6 packages were published.
+
+### Packaging
+
+- Prepare both Cargo crates and the PyPI `uvicorn-rs` distribution as 0.3.7.
+  GitHub Actions remains the only publication path.
+
+## 0.3.6 (Unpublished candidate)
 
 The immutable `v0.3.5` candidate passed exact-source coverage, performance
 acceptance, and the standalone HTTP/3 archive consumer, but failed its final
