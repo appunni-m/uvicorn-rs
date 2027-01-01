@@ -698,6 +698,12 @@ dependency order with short-lived OIDC tokens. It then publishes PyPI and
 verifies all registry checksums. It creates the GitHub Release only after
 registry verification. A mismatch or failed candidate gate stops publication.
 
+Cargo adds the published lifecycle dependency's registry source and checksum
+to the server's packaged lockfile. The publisher checks every archive member
+against the candidate and permits only those two lockfile lines, using the
+verified lifecycle archive's checksum. The GitHub Release attaches the actual
+registry server archive and its checksum.
+
 ### Cargo publisher configuration
 
 The pending Trusted Publisher entry for each crate is `appunni-m / uvicorn-rs /
