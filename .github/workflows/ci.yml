@@ -247,6 +247,7 @@ jobs:
           python scripts/test_platform_parity_shell.py
           python scripts/test_coverage_mcp_handoff.py
           python scripts/test_release_candidate_binding.py
+          python scripts/test_verify_registry_crate.py
 
   rust:
     needs: release-evidence-contracts

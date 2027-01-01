@@ -119,6 +119,11 @@ jobs:
           echo "tag-object=$tag_object" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: target/release-tools
+          persist-credentials: false
       - name: Locate the one successful release-candidate run for this tag
         id: candidate
         env:
@@ -284,9 +289,14 @@ jobs:
           import hashlib
           import json
           import os
+          import sys
+          import tempfile
           from pathlib import Path
           from urllib.error import HTTPError
           from urllib.request import Request, urlopen
+
+          sys.path.insert(0, "target/release-tools/scripts")
+          from verify_registry_crate import download, verify
 
           version = os.environ["RELEASE_VERSION"]
           root = Path("target/release-candidate")
@@ -319,7 +329,12 @@ jobs:
                   raise SystemExit(f"crates.io has yanked {name} {version}; stop release publication")
               actual = version_info.get("checksum")
               if actual != digest:
-                  raise SystemExit(f"crates.io already contains {name} {version} with different bytes")
+                  if name != "uvicorn-rs":
+                      raise SystemExit(f"crates.io already contains {name} {version} with different bytes")
+                  with tempfile.TemporaryDirectory() as directory:
+                      registry = Path(directory) / "server.crate"
+                      download(name, version, registry)
+                      verify(archive, registry, packages / f"asgi-lifespan-protocol-rs-{version}.crate")
               return False
 
           def check_crate_exists(name):
@@ -407,6 +422,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: target/release-tools
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
@@ -570,27 +590,16 @@ jobs:
           Path(os.environ["GITHUB_OUTPUT"]).write_text(f"state={state}\n", encoding="utf-8")
           print(f"{name} {version}: {state}")
           PY
-      - name: Reproduce the uvicorn-rs package after its lifecycle dependency is visible
+      - name: Verify the uvicorn-rs package after its lifecycle dependency is visible
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           cargo package --locked --no-verify -p uvicorn-rs
-          python - "$RELEASE_VERSION" <<'PY'
-          import hashlib
-          import sys
-          from pathlib import Path
-
-          version = sys.argv[1]
-          filename = f"uvicorn-rs-{version}.crate"
-          candidate = Path("target/release-candidate/packages") / filename
-          generated = Path("target/package") / filename
-          expected = hashlib.sha256(candidate.read_bytes()).hexdigest()
-          actual = hashlib.sha256(generated.read_bytes()).hexdigest()
-          if actual != expected:
-              raise SystemExit(f"repacked {filename} differs from the verified candidate archive")
-          print(f"verified exact Cargo archive {filename}: sha256:{actual}")
-          PY
+          python target/release-tools/scripts/verify_registry_crate.py \
+            "target/release-candidate/packages/uvicorn-rs-$RELEASE_VERSION.crate" \
+            "target/package/uvicorn-rs-$RELEASE_VERSION.crate" \
+            "target/release-candidate/packages/asgi-lifespan-protocol-rs-$RELEASE_VERSION.crate"
       - name: Obtain a short-lived crates.io token for uvicorn-rs
         if: steps.server.outputs.state == 'missing'
         id: server-auth
@@ -606,37 +615,30 @@ jobs:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           python - <<'PY'
-          import hashlib
-          import json
           import os
+          import sys
+          import tempfile
           import time
           from pathlib import Path
           from urllib.error import HTTPError
-          from urllib.request import Request, urlopen
+          sys.path.insert(0, "target/release-tools/scripts")
+          from verify_registry_crate import download, verify
 
-          name = "uvicorn-rs"
           version = os.environ["RELEASE_VERSION"]
-          archive = Path("target/release-candidate/packages") / f"{name}-{version}.crate"
-          expected = hashlib.sha256(archive.read_bytes()).hexdigest()
-          headers = {"Accept": "application/json", "User-Agent": "uvicorn-rs-release"}
-          last_error = None
+          packages = Path("target/release-candidate/packages")
           for attempt in range(12):
               try:
-                  with urlopen(Request(
-                      f"https://crates.io/api/v1/crates/{name}/{version}", headers=headers,
-                  ), timeout=20) as response:
-                      info = json.load(response).get("version", {})
-                  if info.get("checksum") != expected or info.get("yanked") is True:
-                      raise SystemExit("published uvicorn-rs crate does not match the candidate archive")
-                  print(f"verified {name} {version} sha256:{expected}")
+                  with tempfile.TemporaryDirectory() as directory:
+                      registry = Path(directory) / "server.crate"
+                      digest = download("uvicorn-rs", version, registry)
+                      verify(packages / f"uvicorn-rs-{version}.crate", registry,
+                             packages / f"asgi-lifespan-protocol-rs-{version}.crate")
+                      print(f"verified uvicorn-rs {version} sha256:{digest}")
                   break
               except HTTPError as error:
-                  if error.code != 404:
+                  if error.code != 404 or attempt == 11:
                       raise
-                  last_error = error
-              if attempt == 11:
-                  raise SystemExit(f"crates.io did not expose {name} {version}: {last_error}")
-              time.sleep(10)
+                  time.sleep(10)
           PY
 
   publish-pypi:
@@ -695,6 +697,11 @@ jobs:
       actions: read
       contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: target/release-tools
+          persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           github-token: ${{ github.token }}
@@ -768,8 +775,19 @@ jobs:
               if payload is None:
                   raise LookupError(f"{name} {version} not visible yet")
               info = payload.get("version", {})
-              if info.get("yanked") is True or info.get("checksum") != expected:
-                  raise SystemExit(f"published {name} differs from the candidate archive")
+              if info.get("yanked") is True:
+                  raise SystemExit(f"published {name} is yanked")
+              if info.get("checksum") != expected:
+                  if name != "uvicorn-rs":
+                      raise SystemExit(f"published {name} differs from the candidate archive")
+                  import sys
+                  import tempfile
+                  sys.path.insert(0, "target/release-tools/scripts")
+                  from verify_registry_crate import download, verify
+                  with tempfile.TemporaryDirectory() as directory:
+                      registry = Path(directory) / "server.crate"
+                      download(name, version, registry)
+                      verify(archive, registry, packages / f"asgi-lifespan-protocol-rs-{version}.crate")
 
           for crate in ("asgi-lifespan-protocol-rs", "uvicorn-rs"):
               check_registry(lambda crate=crate: verify_crate(crate), f"{crate} {version}")
@@ -789,6 +807,11 @@ jobs:
       attestations: write
       artifact-metadata: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: target/release-tools
+          persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           github-token: ${{ github.token }}
@@ -798,6 +821,8 @@ jobs:
           digest-mismatch: error
           path: target/release-candidate
       - name: Stage the verified release files and checksum manifest
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           cd target/release-candidate
@@ -805,6 +830,18 @@ jobs:
           cd ../..
           mkdir -p dist/release
           cp target/release-candidate/packages/*.crate dist/release/
+          python - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "target/release-tools/scripts")
+          from verify_registry_crate import download, verify
+          version = os.environ["RELEASE_VERSION"]
+          packages = Path("target/release-candidate/packages")
+          server = Path("dist/release") / f"uvicorn-rs-{version}.crate"
+          download("uvicorn-rs", version, server)
+          verify(packages / server.name, server, packages / f"asgi-lifespan-protocol-rs-{version}.crate")
+          PY
           cp target/release-candidate/packages/*.whl dist/release/
           cp target/release-candidate/packages/uvicorn_rs-*.tar.gz dist/release/
           test "$(find dist/release -maxdepth 1 -type f | wc -l | tr -d ' ')" = 6
