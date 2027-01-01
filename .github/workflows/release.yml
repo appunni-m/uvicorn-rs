@@ -5,23 +5,69 @@ on:
   workflow_run:
     workflows: [Release candidate]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      candidate_run_id:
+        description: Successful release-candidate workflow run ID
+        required: true
+        type: string
+      candidate_attempt:
+        description: Successful release-candidate run attempt
+        required: true
+        type: string
+      release_tag:
+        description: Annotated release tag
+        required: true
+        type: string
+      release_commit:
+        description: Full commit SHA of the release tag
+        required: true
+        type: string
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  group: package-publication-${{ github.event.workflow_run.head_sha }}-${{ github.event.workflow_run.run_attempt }}
+  group: package-publication-${{ github.event_name }}-${{ inputs.release_commit || github.event.workflow_run.head_sha }}-${{ inputs.candidate_attempt || github.event.workflow_run.run_attempt }}
   cancel-in-progress: false
 
 jobs:
-  prepare:
-    name: Verify the exact candidate and registry state
+  dispatch-publisher:
+    # crates.io Trusted Publishing rejects workflow_run OIDC tokens. Dispatch
+    # this workflow on main so publishing uses an eligible event and the
+    # protected environment's permitted branch.
     if: >-
+      github.event_name == 'workflow_run' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.repository.full_name == github.repository &&
       startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch the trusted publisher on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ github.event.workflow_run.id }}
+          CANDIDATE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+          RELEASE_COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$CANDIDATE_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f "candidate_run_id=$CANDIDATE_RUN" -f "candidate_attempt=$CANDIDATE_ATTEMPT" \
+            -f "release_tag=$RELEASE_TAG" -f "release_commit=$RELEASE_COMMIT"
+
+  prepare:
+    name: Verify the exact candidate and registry state
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -39,7 +85,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ inputs.release_commit }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
@@ -52,8 +98,8 @@ jobs:
       - name: Verify the annotated tag, main ancestry and versions
         id: source
         env:
-          RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
-          RELEASE_COMMIT: ${{ github.event.workflow_run.head_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_COMMIT: ${{ inputs.release_commit }}
         shell: bash
         run: |
           set -euo pipefail
@@ -77,10 +123,10 @@ jobs:
         id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
           RELEASE_COMMIT: ${{ steps.source.outputs.commit }}
-          RELEASE_CANDIDATE_RUN_ID: ${{ github.event.workflow_run.id }}
-          RELEASE_CANDIDATE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RELEASE_CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          RELEASE_CANDIDATE_RUN_ATTEMPT: ${{ inputs.candidate_attempt }}
         run: |
           python - <<'PY'
           import json
@@ -109,6 +155,8 @@ jobs:
 
           run = get(f"actions/runs/{run_id}")
           if (run.get("id") != run_id or run.get("run_attempt") != attempt
+                  or run.get("path") != ".github/workflows/candidate.yml"
+                  or run.get("repository", {}).get("full_name") != repository
                   or run.get("head_sha") != commit or run.get("head_branch") != tag
                   or run.get("event") != "push" or run.get("status") != "completed"
                   or run.get("conclusion") != "success"):

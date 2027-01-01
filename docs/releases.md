@@ -686,7 +686,12 @@ response. A local or dirty-source receipt is diagnostic only.
 
 ## Publication
 
-After candidate success, `release.yml` validates the exact artifact bundle and
+After candidate success, `release.yml` dispatches itself on `main` with the
+candidate run ID, attempt, tag, and commit. crates.io rejects OIDC tokens from
+`workflow_run` events, so the publishing jobs run under `workflow_dispatch`.
+The dispatched workflow verifies the successful candidate identity and the
+immutable annotated tag before accessing either publishing environment.
+It validates the exact artifact bundle and
 checks registry state without credentials. It publishes every missing Cargo
 version, including the first version of a pending-publisher crate, in
 dependency order with short-lived OIDC tokens. It then publishes PyPI and
